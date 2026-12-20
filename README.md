@@ -95,11 +95,13 @@ npm run start:plain
 
 ## 目录结构
 
+```
 main.js            Electron 主进程：窗口、持久化、文件对话框、启动外部程序、真实磁盘读取
 preload.js         contextBridge 暴露给渲染层的受控接口
 src/index.html     外壳骨架与脚本装配顺序
 src/css/           base（令牌+玻璃） / shell（任务栏、开始、锁屏、小组件） / window / apps
-src/js/
+src/js/tools/selftest.js  jsdom 自检：启动链路、12 个应用、文件系统 CRUD、主题、任务栏模式切换
+```
 
 ## 核心能力
 
@@ -121,5 +123,4 @@ src/js/
 
 ## 额外的MIT许可
 本项目为技术学习用途的界面风格复刻，与 Microsoft 无隶属关系，未使用任何 Windows 原始素材。
-tools/selftest.js  jsdom 自检：启动链路、12 个应用、文件系统 CRUD、主题、任务栏模式切换
-```
+
