@@ -95,14 +95,31 @@ npm run start:plain
 
 ## 目录结构
 
-```
 main.js            Electron 主进程：窗口、持久化、文件对话框、启动外部程序、真实磁盘读取
 preload.js         contextBridge 暴露给渲染层的受控接口
 src/index.html     外壳骨架与脚本装配顺序
 src/css/           base（令牌+玻璃） / shell（任务栏、开始、锁屏、小组件） / window / apps
 src/js/
+
+## 核心能力
+
+液态玻璃渲染层：WebGL 折射 + 边缘高光，强度/模糊/饱和/高光四项可调
+可移动任务栏：停靠四边、离边间距悬浮、自由拖拽、自动隐藏、居中/靠左排列
+多账户体系：锁屏账户选择器、创建/切换/删除账户、密码校验
+虚拟文件系统：C:\ 目录树、回收站、新建/重命名/移动/删除/搜索/属性，数据持久化
+12 个内置应用：资源管理器、终端、记事本、画图、照片、音乐、计算器、时钟、设置、商店、任务管理器、关于
+外部程序导入：.exe / .bat / .lnk 出现在桌面、开始菜单和任务栏
+
+## 已知限制（2）
+
+外部 .exe 通过 Electron 子进程启动，仅 Windows 有效
+数据存于 userData / localStorage，未做加密
+液态玻璃在部分核显上开销较大，可在设置中切回 acrylic 模式
   util icons themes store fs glass overlay notify core
   wm taskbar start panels desktop lock
   apps apps-explorer apps-tools apps-media apps-store apps-settings shortcuts boot
+
+## 额外的MIT许可
+本项目为技术学习用途的界面风格复刻，与 Microsoft 无隶属关系，未使用任何 Windows 原始素材。
 tools/selftest.js  jsdom 自检：启动链路、12 个应用、文件系统 CRUD、主题、任务栏模式切换
 ```
