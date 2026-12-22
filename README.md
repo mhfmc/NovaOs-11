@@ -52,7 +52,7 @@ npm run start:plain
 | 照片 | 图片浏览、旋转/缩放、设为壁纸 |
 | 时钟 | 世界时钟、闹钟、定时器、秒表 |
 | 画图 | 画笔/橡皮/直线/矩形/椭圆、调色板、撤销重做、保存到文件系统 |
-| 浏览器 | 标签页 + 地址栏 + 前进后退，内嵌网页；可一键用系统浏览器打开 |
+| 浏览器 | **真正的 Microsoft Edge**：独立 profile 的真实 Edge 进程嵌入窗口内，CDP 驱动导航/历史/标题；Edge 不可用时回退内置标签页浏览器 |
 | 应用中心 | 内置应用管理 + **导入本地 .exe** + 固定/卸载 |
 | 任务管理器 | 进程列表、CPU/内存实时曲线、结束任务 |
 | 设置 | 系统 / 个性化 / 应用 / 账户 / 网络 / 时间 / 隐私 / 更新 / 关于 九个页面 |
@@ -63,6 +63,18 @@ npm run start:plain
 - 可自选图标图片、重命名、开机固定
 - 启动前弹确认框，确认后通过子进程真实启动该程序
 - 卸载只是从系统里移除条目，不会删除你的原始文件
+
+### 文件夹型应用（绿色版 / Electron / 游戏）怎么启动
+这类程序不是"一个 exe"，而是"一个目录"：启动时要读**自己旁边**的 dll、`.asar`、配置和资源。直接双击能跑、由别的进程拉起来就崩，几乎都是**工作目录（cwd）不对**。NovaOS 的启动器对此做了三件事：
+
+1. **应用中心 →「选择文件夹…」**：直接选程序所在目录，NovaOS 递归扫描（深度 ≤3，跳过 `locales`、`node_modules`、`.git` 等），列出里面的 `.exe` 并**按可能性排序**——与文件夹同名的 +6、位于根目录的 +3、体积 >30MB 的 +2（Electron / .NET 主程序通常很大）、<200KB 的 −3（多为 stub / helper），并过滤 `unins*`、`*setup*`、`crashpad*`、`*helper*`、`ffmpeg`、`node` 等辅助程序
+2. **入口选择面板**：多于一个候选时列出相对路径与大小让你点选；只有一个则自动采用
+3. **记录 `cwd = 所选目录`**，之后每次启动（内置嵌入、镜像、外部打开、任务管理器再启动）都以该目录为工作目录；参数按引号切分，支持含空格路径
+
+已经导入的应用，可在应用中心点 **「启动设置」** 随时改名称 / 入口 exe / 工作目录 / 参数。工作目录留空时自动回退为 exe 所在目录。
+
+### 为什么有些程序"没被嵌进来"而是弹了个 Windows 窗口
+`spawn` 的进程常常**不是最终建窗口的那个进程**：单实例应用会把请求转交给已运行的实例然后自己退出，启动器 / 更新器会重新拉起真正的主体。只按 pid 找窗口就永远找不到，于是回退成普通 Windows 窗口。现在 `nova:embed-open` 在 pid 匹配失败后会**按可执行文件路径匹配窗口**（`QueryFullProcessImageNameW` 比对规范化路径），并记下真正的属主 pid 用于关闭与诊断。
 
 ## 快捷键
 
@@ -90,37 +102,155 @@ npm run start:plain
 
 - 这是运行在系统之上的**桌面环境模拟**，不是替换 Windows 的内核；`导入 .exe` 是真的启动程序，但不是把它们塞进一个新系统
 - 液态玻璃的折射来自离屏场景贴图，边缘带之外由 CSS 毛玻璃负责；关闭硬件加速时会自动降级为 `acrylic`
-- 浏览器应用通过内嵌框架加载网页，部分站点会用 `X-Frame-Options` 拒绝嵌入，此时用「在系统浏览器打开」
-- 音量/网络/电池是模拟状态；在 Electron 下任务栏、真实磁盘读取、.exe 启动为真实能力
+- 浏览器应用嵌入的是真实 Edge 进程；极少数程序（分层窗口 / GPU 合成）嵌入可能空白，此时浏览器会**自动升级到镜像模式**（画面完整渲染，CDP 导航照常），也可手动切换或「外部打开」逃逸
+- 音量/网络是模拟状态；**CPU、内存、磁盘、显卡、电池、主机名、系统版本、进程列表均为真实数据**（主进程 `os` 模块 + 一次合并的 PowerShell CIM 查询，浏览器预览模式下退化为估算值并在界面上标注）
 
 ## 目录结构
 
 ```
-main.js            Electron 主进程：窗口、持久化、文件对话框、启动外部程序、真实磁盘读取
+main.js            Electron 主进程：窗口、持久化、文件对话框、启动外部程序、真实磁盘读取、Edge 进程与 CDP 调试端口
 preload.js         contextBridge 暴露给渲染层的受控接口
+node/              embed(SetParent/koffi) adb sysinfo edge(Edge 定位与启动参数)
 src/index.html     外壳骨架与脚本装配顺序
 src/css/           base（令牌+玻璃） / shell（任务栏、开始、锁屏、小组件） / window / apps
-src/js/tools/selftest.js  jsdom 自检：启动链路、12 个应用、文件系统 CRUD、主题、任务栏模式切换
+src/js/
+  util icons themes store fs glass overlay notify core
+  wm taskbar start panels desktop lock deskwidgets bootscreen
+  apps apps-explorer apps-tools apps-media edgeapp apps-widgets apps-store apps-settings apps-phone shortcuts
+tools/selftest.js  jsdom 自检：启动链路、12 个应用、文件系统 CRUD、主题、任务栏模式切换
 ```
 
-## 核心能力
+## 新增功能（第二轮：真实 Edge / 嵌入成功率 / 自定义组件）
 
-液态玻璃渲染层：WebGL 折射 + 边缘高光，强度/模糊/饱和/高光四项可调
-可移动任务栏：停靠四边、离边间距悬浮、自由拖拽、自动隐藏、居中/靠左排列
-多账户体系：锁屏账户选择器、创建/切换/删除账户、密码校验
-虚拟文件系统：C:\ 目录树、回收站、新建/重命名/移动/删除/搜索/属性，数据持久化
-12 个内置应用：资源管理器、终端、记事本、画图、照片、音乐、计算器、时钟、设置、商店、任务管理器、关于
-外部程序导入：.exe / .bat / .lnk 出现在桌面、开始菜单和任务栏
+### 1. 浏览器换成真正的 Microsoft Edge
+- 浏览器应用不再用 iframe 壳：启动一个**独立 profile 的真实 msedge.exe**，嵌进 NovaOS 窗口
+- 前进 / 后退 / 刷新 / 主页 / 页面标题全部通过 Edge 自带的 **CDP 调试协议**驱动（主进程预留调试端口，渲染层走浏览器端点 WebSocket + 多标签扁平会话）
+- **`--remote-allow-origins=*` 是必需的**：Chromium 111+ 会拒绝携带 Origin 头的 CDP WebSocket 握手，而外壳渲染层（`file://` 页面）一定带 Origin——缺这个 flag 就会报「CDP 连接失败」并一路回退到内置浏览器。端口仅绑 127.0.0.1、每次随机、profile 隔离、随窗口销毁
+- `Target.setAutoAttach(flatten)` 必须在连上后立刻调用，否则永远收不到 `attachedToTarget`，会话为空会导致启动挂起
+- **三级引擎链，自动升级**：嵌入（SetParent + 剥离分层样式，键盘鼠标直达）→ 嵌入后校验尺寸与子窗口身份，失败自动升级 → 镜像（Edge 独立顶层窗口压到外壳之下，捕获画面 + 转发点击与键盘，**CDP 在两种模式下都可用**，地址栏与导航不中断）→ Edge 不存在时回退内置标签浏览器并注明原因
+- 镜像模式的键盘为最佳努力转发（WM_KEYDOWN/WM_CHAR，提交后的字符包括中文可达；IME 组词预览不转发），URL 输入始终走 CDP
+- 窗口右上角：模式徽标（嵌入/镜像）、「镜像/嵌入」手动切换、「诊断」回读嵌入状态、「外部打开」交给系统 Edge
+- 所有外部链接（`nova:open-external`）也优先用 Edge 打开；`NOVA_EDGE` 环境变量可指定 msedge.exe 路径
 
-## 已知限制（2）
+### 2. 嵌入成功率（"虚拟环境"思路的落地）
+- 兼容模式 `strip`：嵌入前剥离 `WS_EX_LAYERED / WS_EX_TRANSPARENT / WS_EX_NOACTIVATE`——分层窗口作为子窗口不绘制的根源
+- 镜像模式：不重定父，捕获真实窗口画面 + 把点击坐标换算回客户区转发，对 GPU 合成程序也有效
+- Edge 的独立 `--user-data-dir` 就是"隔离环境"：自带 profile、缓存与进程组，不碰你的真实 Edge 会话
 
-外部 .exe 通过 Electron 子进程启动，仅 Windows 有效
-数据存于 userData / localStorage，未做加密
-液态玻璃在部分核显上开销较大，可在设置中切回 acrylic 模式
-  util icons themes store fs glass overlay notify core
-  wm taskbar start panels desktop lock
-  apps apps-explorer apps-tools apps-media apps-store apps-settings shortcuts boot
+### 3. 自定义组件模板（组件工作室）
+- 开始菜单新增「组件工作室」：名称、图标、尺寸（1–4 格）、7 种类型
+- 类型：文本、时钟、图片（URL 或本地路径）、链接组（网址或应用 id）、清单（勾选持久化）、计数器（步长/上下限，数值持久化）、网页（自定义 HTML srcdoc）
+- 保存后自动进入系统菜单：组件面板「钉到桌面」条、桌面右键 → 小工具，全部与内置组件并列
+- 桌面已放置的自定义组件可拖拽、可与其它组件合并（叠放/并排），行为与内置组件一致
 
-## 额外的MIT许可
-本项目为技术学习用途的界面风格复刻，与 Microsoft 无隶属关系，未使用任何 Windows 原始素材。
+## 新增功能（第一轮：面板层级 / 桌面组件 / 开关机动画 / 托盘）
 
+## 手机助手（USB 投屏 + 实时控制）
+
+插入 USB 后在 NovaOS 内显示 Android 手机画面并直接操作。
+
+- 画面：`adb exec-out screencap -p` 抓帧 → PNG dataURL，约 3–6 fps（取决于机型）
+- 控制：`adb shell input tap/swipe/keyevent/text`，坐标按设备物理分辨率换算
+- 帧循环注册在 `Perf` 上，窗口最小化 / 后台 / 息屏时自动停帧
+- 需要电脑装有 Android Platform Tools；自动查找 `NOVA_ADB_DIR`、`ANDROID_HOME`、
+  `ANDROID_SDK_ROOT`、`LOCALAPPDATA\Android\Sdk`、常见安装目录与 `PATH`
+- 手机需开启「USB 调试」；`unauthorized` 状态会在界面里提示
+- **iPhone 无法通过 USB 投屏**（Apple 镜像协议为私有，Windows 端无可用接口）
+
+## 在 NovaOS 窗口内打开导入的应用
+
+导入的 `.exe` 默认停靠在 NovaOS 自己的窗口里（标题栏、外框、任务栏按钮都是 NovaOS 的），
+而不是跳到 Windows 桌面。实现是 Win32 `SetParent` 真嵌入：
+
+- 主进程 `node/embed.js` 用 [koffi](https://koffi.dev) 调 `user32.dll`：
+  枚举窗口 → 按 PID 找到目标 → 去掉 `WS_CAPTION/WS_THICKFRAME/WS_POPUP`、加 `WS_CHILD`
+  → `SetParent` 到外壳窗口 → 按 DOM 矩形 `MoveWindow`
+- 窗口移动 / 缩放 / 最小化时跟随；关闭 NovaOS 窗口会 `WM_CLOSE` 并把窗口还给桌面
+- **需要 `npm install` 装上 koffi**（`optionalDependencies`，装不上不影响启动）
+- 失败自动降级为 Windows 系统窗口，并在通知里报出失败的具体步骤
+- **三级嵌入策略**（设置 → 系统 → 性能 → 嵌入兼容模式，默认 auto）：
+  1. `strip`——嵌入前清除 `WS_EX_LAYERED / WS_EX_TRANSPARENT / WS_EX_NOACTIVATE`（对普通窗口是 no-op，对分层窗口是最大的成功率提升）
+  2. `plain`——原始 SetParent
+  3. `mirror`——程序保留自己的顶层窗口（分层 / GPU / DirectX 都能正常绘制），NovaOS 捕获其画面压到外壳之下，并把点击坐标换算回客户区转发
+- 分层窗口会**尝试嵌入**并在工具条与标题栏标注 ⚠ 合成窗口，可能不绘制
+- **「技术上是子窗口」≠「画得出来」**：Electron / CEF / 覆盖层类程序通过 DirectComposition 合成，画面绑定在原来的顶层 HWND 上，重定父后 `GetParent` / 样式 / 矩形 / 可见性全部正常，客户区却是一片纯黑。针对这个坑：
+  - 启动时自动追加 `--disable-direct-composition`（设置 → 系统 → 性能 → 嵌入时降级 GPU 合成，默认开），让 Chromium 系把画面画进窗口本身
+  - 判定文案改用**剥离前的原始 exStyle**（strip 会清掉 layered 位，实时读会误报"状态正常"）
+  - 一键**不重启**切镜像：`embed.detach` 把窗口原样退回桌面（进程与窗口状态不变）→ 压到外壳之下 → 捕获画面并转发点击 / 键盘
+- **启动时序（解决"有时拿不到画面，要重试几次"）**：`nova:embed-open` 不再"看到可见窗口就 `SetParent`"，而是依次做四步
+  1. **找对窗口**：先按 pid，失败再按可执行文件路径匹配（应对单实例交接 / 启动器重启），并多等约 1.4 秒取**面积最大**的可见窗口（避开闪屏）
+  2. **等它真的可用**：`waitReady()` 轮询到尺寸达标且消息队列应答（`SendMessageTimeoutW(WM_NULL, SMTO_ABORTIFHUNG)`）才动手——太早重定父时合成表面还不存在，应用会直接丢掉这次尺寸变更，于是永远黑
+  3. **合并输入队列**：`AttachThreadInput`，否则能点不能打字
+  4. **验证画面真的来了**：`PrintWindow` 抓一帧交给 `isBlank()` 判断。判据是**颜色多样性**而不是亮度——未绘制的表面是「一整块纯色」，而深色主题应用（Steam ToolBox 约 30,30,32）那块的纯色**并不是黑色**，用亮度阈值会误判成"有画面"（这正是曾经"明明全黑却说不空"的原因）；真实界面必然包含文字/边框/图标，色桶数远超阈值。判为空白就 `SetWindowPos(SWP_FRAMECHANGED)` + `RedrawWindow(RDW_UPDATENOW|RDW_ALLCHILDREN)` 强制重绘再试，最多 5 次
+  只要**没有确认拿到画面**（`blank` 或 `unknown`）就自动切镜像，不再要求"必须判成 blank 才降级"；对**原本分层或从交接进程接管**的窗口，直接跳过视频捕获改用 PrintWindow（DWM 合成正是失败点，而 PrintWindow 会强制应用自己渲染）。工具条保留 **「重试画面」** 按钮手动触发同一套流程
+- **键盘需要合并输入队列**：`SetParent` 之后绘制与鼠标命中测试都跟几何走，照常工作；但键盘只投递给**前台窗口所在线程输入队列**里的焦点窗口，外来的子窗口属于另一个线程，于是"能点不能打字"。嵌入时调用 `AttachThreadInput(我们的UI线程, 目标线程, TRUE)` 合并队列（这也是中文 IME 能进到应用里的前提），退出嵌入时解除。部分系统的 `user32.dll` **不按名导出 `DetachThreadInput`**，因此解除用文档等价的 `AttachThreadInput(…, FALSE)`；这两个符号都按**可选绑定**处理，缺失只会降级键盘接管，不会让整个嵌入模块起不来
+- 工具条上会显示键盘状态（已接管 / 直连 / 未接管+原因）；**点击工具条会把键盘交回 NovaOS**，否则外壳快捷键会失效。镜像模式下按键通过 `WM_KEYDOWN`/`WM_CHAR` 转发
+- **控件必须放在子窗口够不到的地方**：嵌入的 HWND 即使一个像素都不绘制，仍然按几何区域吞掉命中测试。浮在程序上方的 DOM 面板看得见却点不动（`pointer-events` 是 DOM 概念，管不到另一个进程的窗口），所以「重新诊断 / 切换到镜像 / 外部打开」全部放在程序接入区**上方的独立工具条**里；另有 `Ctrl+Alt+M`（切镜像）/ `Ctrl+Alt+E`（外部打开）兜底
+- 镜像来源优先按 **HWND 直接匹配**（Windows 上 Electron 的 source id 就是 `window:<句柄>`），匹配不到再退回窗口名差分，仍失败就列出全部窗口让用户手选
+- **兜底：`node/cap.js` 用 `PrintWindow(PW_RENDERFULLCONTENT)` 逐帧抓取**。`desktopCapturer` 有时根本不把窗口列为来源（受保护 / 未枚举 / 被外壳盖住），而 PW_RENDERFULLCONTENT 正是微软为 DirectComposition / Chromium 窗口提供的离屏渲染接口——这条路径完全不依赖系统窗口枚举。canvas 同样转发点击
+- **detach 之后必须先把窗口压到外壳之下**，再显示任何选择面板：它刚从子窗口变回顶层窗口时正好盖住我们自己的工具条，旧顺序让选择器不可见、任何点击都变成"点外面"从而取消镜像
+- `findWindowForPid` 会**多等约 1.4 秒并选面积最大的可见窗口**：启动器先画闪屏、后建主窗口，抓住闪屏正是"参数全对却全黑"的另一种成因
+- detach 后窗口重为顶层，`MoveWindow` 的语义从「父窗口相对」变成「屏幕绝对」，切换时用分离前读到的屏幕矩形复位
+- 嵌入窗口左上角的诊断面板会实时回读 style/exStyle/矩形/可见性/父窗口，标题栏显示一行判定
+- 不支持：管理员权限程序、DirectX 独占全屏、UAC 弹窗、无可见窗口的程序
+
+## 性能调度器
+
+`src/js/perf.js` 统一托管所有渲染与定时任务，后台 / 息屏 / 空闲时自动降载。
+
+| 档位 | 帧率 | 玻璃层数 | DPR 上限 | 场景镜像 |
+|---|---|---|---|---|
+| 省电 | 12 | 8 | 1.0 | 0.34 |
+| 均衡（默认） | 30 | 16 | 1.5 | 0.44 |
+| 最佳画质 | 60 | 26 | 2.0 | 0.50 |
+
+运行状态（由主进程 `powerMonitor` + 窗口事件驱动）：
+
+- `live` 活跃 → 满帧
+- `steady` 可见但 8 秒无操作 → 帧率 ×0.4，定时器 ×3
+- `parked` 最小化 / 失焦 / 锁屏 → 停止动画，定时器 ×10
+- `halted` 系统挂起 → 全部停止
+
+设置 → 系统 → 性能 可切换档位；电池供电 + 节电模式会自动降一档。
+
+## 测试
+
+```bash
+npm test
+```
+
+- `tools/selftest.js` 启动链路与 13 个应用
+- `tools/perftest.js` 性能调度器 18 项（档位 / 状态 / 定时器托管 / 帧间隔）
+- `tools/adbtest.js` adb 命令拼装与输出解析 32 项（含注入防护）
+- `tools/embedtest.js` SetParent 嵌入机制端到端 67 项（自建屏幕外窗口 + GetParent/样式/矩形读回断言；兼容 strip 清除 LAYERED 位；镜像 clickAtScreen 坐标换算；detach 退回桌面且保留进程；findWindowForPid 避让闪屏；PrintWindow 取帧与缩放；processImage / findWindowForImage 进程身份匹配；AttachThreadInput 输入队列；responds / waitReady / repaint / isBlank 就绪与画面校验）。**在 Windows 上"一项都没跑"会被判为失败**——曾因一个未导出的符号让模块整体绑定失败，却被报成 all checks passed
+- `tools/edgetest.js` Edge 集成 13 项（args 拼装 / 路径识别 / 版本解析 / NOVA_EDGE 注入 / CDP 必需 flag）
+- `dragtest / layouttest / insettest / accounttest / uitest` 原有回归
+- `tools/featuretest.js` 148 项断言（面板层级 / 桌面组件合并 / 开关机动画 / 托盘交互 / 浏览器回退 / 自定义组件全链路 / 黑屏嵌入逃逸口 / 文件夹型应用与启动参数 / 键盘输入队列 / 启动就绪与画面恢复）
+
+## 本轮新增
+
+### 1. 面板层级修正
+快速设置、日历、通知中心、搜索等浮层由 `Overlay` 统一挂 z-index 8100，
+不再被应用窗口盖住（此前 `popover`/`toggle` 完全没设 z-index，落在 `#layer-windows` 之下）。
+
+### 2. 桌面小组件 + 合并 + macOS 堆叠
+- 8 种可钉到桌面的组件：时钟、天气、日历、系统监控（真实 CPU/内存/磁盘）、便签、快捷启动、音乐、照片
+- 入口：小组件面板底部「钉到桌面」，或桌面右键 → 小工具
+- 拖动一个组件到另一个上 → 选择**叠放**（点击/滚轮切换，带圆点指示）或**并排**（拼成一张多栏卡）
+- 组件的刷新循环走 `Perf`，后台/息屏自动降频
+- 选中 ≥2 个桌面文件 → 右键「组合成堆叠」：Mac OS 风格的扇形堆叠瓦片，双击展开成网格，
+  右键可展开 / 打开全部 / 重命名 / 松开。**文件不会被移动或删除**，堆叠只是桌面视图
+
+### 3. 开关机动画
+- 6 套内置动画（纯 CSS/Canvas，零素材）：环形、品牌光扫、粒子汇聚、波纹扩散、故障风、螺旋加速
+- 开机 / 关机可分别设置，时长 0.9–9s 可调
+- 可导入本地 **视频 / 动图 / 图片**作为开机或关机动画（复制到 userData/boot-media，上限 64 MB），导入后优先于内置动画
+- 可替换 logo 图片、改标语文字、指定强调色（留空则跟随主题）
+- 设置 → 开关机动画 里可即时预览；「快速启动」开关跳过开机动画
+
+### 4. 托盘可交互
+- 网络 / 音量 / 电池三个图标**各自独立可点**，分别打开网络列表、音量混合器、电源面板
+- 网络：开关 Wi-Fi、选择接入点（记住所选 SSID）
+- 音量混合器：主音量 + 每个运行中应用的独立音量（持久化）+ 静音
+- 电源：电池环形进度、充电状态、三档电源模式（直接映射性能档位）、节电开关、重启/关机/锁定
+- 图标本身显示实时状态（断开变暗、静音、低电量红色、充电呼吸点），面板有进出场动画与按压反馈
